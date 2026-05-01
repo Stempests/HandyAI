@@ -1,0 +1,587 @@
+<!DOCTYPE html>
+<html lang="en">
+
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Handy AI | Gesture Control</title>
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@300;400;500&family=Syne:wght@800&display=swap"
+    rel="stylesheet">
+
+  <!-- MediaPipe Tasks Vision CDN -->
+  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs" type="module"></script>
+
+  <style>
+    :root {
+      --bg: #03020a;
+      --accent: #7cffc4;
+      /* Open Palm - Green */
+      --accent2: #ff6bca;
+      /* Fist - Pink */
+      --accent3: #6bb5ff;
+      /* Pinch - Blue */
+      --text: #ffffff;
+      --surface: rgba(255, 255, 255, 0.05);
+      --font-main: 'Syne', sans-serif;
+      --font-mono: 'DM Mono', monospace;
+      --current-accent: var(--accent);
+    }
+
+    * {
+      margin: 0;
+      padding: 0;
+      box-sizing: border-box;
+    }
+
+    body,
+    html {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: var(--bg);
+      font-family: var(--font-mono);
+      color: var(--text);
+    }
+
+    /* Video mirrored and hidden */
+    #webcam {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      object-fit: cover;
+      transform: scaleX(-1);
+      opacity: 0;
+      pointer-events: none;
+    }
+
+    /* Main output canvas */
+    #output_canvas {
+      position: absolute;
+      width: 100%;
+      height: 100%;
+      top: 0;
+      left: 0;
+      z-index: 1;
+      /* No mirror here as we mirror in drawing logic if needed, or mirror canvas */
+      transform: scaleX(-1);
+    }
+
+    /* UI Overlays */
+    #ui-layer {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 10;
+      pointer-events: none;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      padding: 2rem;
+    }
+
+    /* Top Stripe */
+    #top-stripe {
+      position: absolute;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 3px;
+      background: var(--current-accent);
+      box-shadow: 0 0 20px var(--current-accent);
+      transition: background 0.4s cubic-bezier(0.23, 1, 0.32, 1), box-shadow 0.4s ease;
+      z-index: 100;
+    }
+
+    /* Film Grain Overlay */
+    #grain-overlay {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      z-index: 50;
+      pointer-events: none;
+      opacity: 0.025;
+      background: transparent;
+    }
+
+    /* Floating UI Panel */
+    .panel {
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      padding: 1.5rem;
+      border-radius: 12px;
+      pointer-events: auto;
+      width: fit-content;
+      animation: slideIn 1s ease-out;
+    }
+
+    @keyframes slideIn {
+      from {
+        transform: translateX(-50px);
+        opacity: 0;
+      }
+
+      to {
+        transform: translateX(0);
+        opacity: 1;
+      }
+    }
+
+    .panel h1 {
+      font-family: var(--font-main);
+      font-size: 1.5rem;
+      text-transform: uppercase;
+      letter-spacing: 2px;
+      margin-bottom: 0.5rem;
+      background: linear-gradient(90deg, #fff, var(--current-accent));
+      -webkit-background-clip: text;
+      -webkit-text-fill-color: transparent;
+      transition: --current-accent 0.4s ease;
+    }
+
+    .status-tag {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      font-size: 0.8rem;
+      color: rgba(255, 255, 255, 0.6);
+      text-transform: uppercase;
+    }
+
+    .status-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      background: #ff4444;
+      box-shadow: 0 0 10px #ff4444;
+    }
+
+    .status-dot.active {
+      background: var(--accent);
+      box-shadow: 0 0 10px var(--accent);
+    }
+
+    /* Gesture Indicator */
+    #gesture-indicator {
+      align-self: center;
+      text-align: center;
+      background: var(--surface);
+      backdrop-filter: blur(20px);
+      padding: 1rem 2rem;
+      border-radius: 40px;
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      font-family: var(--font-main);
+      font-size: 2rem;
+      text-transform: uppercase;
+      letter-spacing: 4px;
+      opacity: 0;
+      transform: translateY(20px);
+      transition: all 0.3s ease;
+      color: var(--current-accent);
+      text-shadow: 0 0 20px var(--current-accent);
+    }
+
+    #gesture-indicator.visible {
+      opacity: 1;
+      transform: translateY(0);
+    }
+
+    /* Custom Cursor */
+    #cursor {
+      position: fixed;
+      width: 40px;
+      height: 40px;
+      border: 2px solid var(--current-accent);
+      border-radius: 50%;
+      z-index: 999;
+      pointer-events: none;
+      display: none;
+      justify-content: center;
+      align-items: center;
+      transition: width 0.3s, height 0.3s, border-color 0.4s;
+      box-shadow: 0 0 15px var(--current-accent);
+    }
+
+    #cursor::after {
+      content: '';
+      width: 4px;
+      height: 4px;
+      background: #fff;
+      border-radius: 50%;
+    }
+
+    #cursor.pinch {
+      width: 20px;
+      height: 20px;
+    }
+
+    /* Loading Screen */
+    #loader {
+      position: fixed;
+      top: 0;
+      left: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      z-index: 1000;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+      align-items: center;
+      gap: 2rem;
+    }
+
+    .loader-circle {
+      width: 60px;
+      height: 60px;
+      border: 3px solid rgba(124, 255, 196, 0.1);
+      border-top: 3px solid var(--accent);
+      border-radius: 50%;
+      animation: spin 1s linear infinite;
+    }
+
+    @keyframes spin {
+      to {
+        transform: rotate(360deg);
+      }
+    }
+
+    .loader-text {
+      font-family: var(--font-main);
+      letter-spacing: 4px;
+      font-size: 0.8rem;
+      color: var(--accent);
+      text-transform: uppercase;
+    }
+
+    /* Hint Overlay */
+    #hint {
+      position: fixed;
+      bottom: 2rem;
+      right: 2rem;
+      font-size: 0.7rem;
+      color: rgba(255, 255, 255, 0.3);
+      text-transform: uppercase;
+      text-align: right;
+    }
+  </style>
+</head>
+
+<body>
+
+  <!-- Loading Screen -->
+  <div id="loader">
+    <div class="loader-circle"></div>
+    <div class="loader-text">Initializing Neural Mesh...</div>
+  </div>
+
+  <!-- Top Stripe Indicator -->
+  <div id="top-stripe"></div>
+
+  <!-- Film Grain (SVG Fractal) -->
+  <div id="grain-overlay">
+    <svg width="100%" height="100%">
+      <filter id="grainFilter">
+        <feTurbulence type="fractalNoise" baseFrequency="0.65" numOctaves="3" stitchTiles="stitch" />
+        <feColorMatrix type="saturate" values="0" />
+      </filter>
+      <rect width="100%" height="100%" filter="url(#grainFilter)" fill="white" />
+    </svg>
+  </div>
+
+  <!-- Video Element (Hidden) -->
+  <video id="webcam" autoplay playsinline></video>
+
+  <!-- Canvas Layer -->
+  <canvas id="output_canvas"></canvas>
+
+  <!-- UI Layer -->
+  <div id="ui-layer">
+    <div class="panel">
+      <h1 id="app-title">Handy AI</h1>
+      <div class="status-tag">
+        <div id="status-dot" class="status-dot"></div>
+        <span id="status-text">Warming up sensor...</span>
+      </div>
+    </div>
+
+    <div id="gesture-indicator">Neutral</div>
+
+    <div id="hint">
+      Show hand to start<br>
+      Open Palm | Fist | Pinch | Swipe
+    </div>
+  </div>
+
+  <!-- Virtual Cursor -->
+  <div id="cursor"></div>
+
+  <script type="module">
+    import { HandLandmarker, FilesetResolver } from "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/vision_bundle.mjs";
+
+    const video = document.getElementById("webcam");
+    const canvas = document.getElementById("output_canvas");
+    const ctx = canvas.getContext("2d");
+    const loader = document.getElementById("loader");
+    const statusDot = document.getElementById("status-dot");
+    const statusText = document.getElementById("status-text");
+    const gestureIndicator = document.getElementById("gesture-indicator");
+    const cursor = document.getElementById("cursor");
+    const topStripe = document.getElementById("top-stripe");
+
+    let handLandmarker;
+    let lastVideoTime = -1;
+    let results = undefined;
+    let currentGesture = "NONE";
+    let lerpCursor = { x: 0, y: 0 };
+    let history = [];
+    let audioCtx = null;
+
+    const GESTURES = {
+      NONE: { name: "None", color: "#7cffc4" },
+      OPEN: { name: "Open Palm", color: "#7cffc4" },
+      FIST: { name: "Fist", color: "#ff6bca" },
+      PINCH: { name: "Pinch", color: "#6bb5ff" },
+      SWIPE_L: { name: "Swipe Left", color: "#ffffff" },
+      SWIPE_R: { name: "Swipe Right", color: "#ffffff" }
+    };
+
+    // Initialize Audio context on first interaction
+    function initAudio() {
+      if (!audioCtx) {
+        audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      }
+    }
+
+    function playSound(type) {
+      if (!audioCtx) return;
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+
+      osc.connect(gain);
+      gain.connect(audioCtx.destination);
+
+      osc.type = 'sine';
+      const freq = type === 'PINCH' ? 880 : type === 'FIST' ? 220 : 440;
+      osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+
+      gain.gain.setValueAtTime(0.1, audioCtx.currentTime);
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + 0.1);
+
+      osc.start();
+      osc.stop(audioCtx.currentTime + 0.1);
+    }
+
+    async function initialize() {
+      try {
+        const vision = await FilesetResolver.forVisionTasks(
+          "https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.35/wasm"
+        );
+
+        handLandmarker = await HandLandmarker.createFromOptions(vision, {
+          baseOptions: {
+            modelAssetPath: `https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task`,
+            delegate: "GPU"
+          },
+          runningMode: "VIDEO",
+          numHands: 1
+        });
+
+        startCamera();
+      } catch (error) {
+        console.error("Initialization failed:", error);
+        statusText.innerText = "Error: Check Console";
+      }
+    }
+
+    async function startCamera() {
+      const constraints = {
+        video: { width: 1280, height: 720 }
+      };
+
+      navigator.mediaDevices.getUserMedia(constraints).then((stream) => {
+        video.srcObject = stream;
+        video.addEventListener("loadeddata", () => {
+          loader.style.opacity = "0";
+          setTimeout(() => loader.style.display = "none", 500);
+          predictLoop();
+        });
+      }).catch(err => {
+        statusText.innerText = "Camera Access Denied";
+        console.error(err);
+      });
+    }
+
+    function predictLoop() {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+
+      if (video.currentTime !== lastVideoTime) {
+        lastVideoTime = video.currentTime;
+        results = handLandmarker.detectForVideo(video, performance.now());
+      }
+
+      drawResults();
+      requestAnimationFrame(predictLoop);
+    }
+
+    function drawResults() {
+      // Motion Trail Effect: Instead of clearRect, we use a semi-transparent fill
+      ctx.fillStyle = "rgba(3, 2, 10, 0.3)";
+      ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+      if (results && results.landmarks.length > 0) {
+        statusDot.classList.add("active");
+        statusText.innerText = "Tracking Active";
+        cursor.style.display = "flex";
+
+        results.landmarks.forEach((landmarks) => {
+          detectGesture(landmarks);
+          drawSkeleton(landmarks);
+          updateCursor(landmarks);
+        });
+      } else {
+        statusDot.classList.remove("active");
+        statusText.innerText = "No Hand Detected";
+        currentGesture = "NONE";
+        updateUI("NONE");
+        cursor.style.display = "none";
+        history = [];
+      }
+    }
+
+    function drawSkeleton(landmarks) {
+      const points = landmarks.map(l => ({
+        x: l.x * canvas.width,
+        y: l.y * canvas.height
+      }));
+
+      const connections = [
+        [0, 1, 2, 3, 4], [0, 5, 6, 7, 8], [9, 10, 11, 12],
+        [13, 14, 15, 16], [0, 17, 18, 19, 20], [5, 9, 13, 17]
+      ];
+
+      const color = getComputedStyle(document.documentElement).getPropertyValue('--current-accent');
+      ctx.strokeStyle = color;
+      ctx.lineWidth = 3;
+      ctx.lineCap = 'round';
+      ctx.shadowBlur = 20;
+      ctx.shadowColor = color;
+
+      connections.forEach(path => {
+        ctx.beginPath();
+        ctx.moveTo(points[path[0]].x, points[path[0]].y);
+        for (let i = 1; i < path.length; i++) {
+          ctx.lineTo(points[path[i]].x, points[path[i]].y);
+        }
+        ctx.stroke();
+      });
+
+      points.forEach(p => {
+        ctx.fillStyle = "#fff";
+        ctx.shadowBlur = 10;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, 4, 0, Math.PI * 2);
+        ctx.fill();
+      });
+      ctx.shadowBlur = 0;
+    }
+
+    function detectGesture(landmarks) {
+      const thumbTip = landmarks[4];
+      const indexTip = landmarks[8];
+      const wrist = landmarks[0];
+
+      // Distance calculations
+      const pinchDist = Math.hypot(thumbTip.x - indexTip.x, thumbTip.y - indexTip.y);
+
+      const fingerDists = [8, 12, 16, 20].map(idx =>
+        Math.hypot(landmarks[idx].x - landmarks[0].x, landmarks[idx].y - landmarks[0].y)
+      );
+
+      const isFist = fingerDists.every(d => d < 0.25);
+      const isOpen = fingerDists.every(d => d > 0.45);
+
+      // Swipe logic
+      const centerX = landmarks.reduce((sum, l) => sum + l.x, 0) / 21;
+      history.push({ x: centerX, t: Date.now() });
+      if (history.length > 15) history.shift();
+
+      let swipe = "NONE";
+      if (history.length > 10) {
+        const deltaX = history[history.length - 1].x - history[0].x;
+        const deltaTime = history[history.length - 1].t - history[0].t;
+        if (Math.abs(deltaX) > 0.2 && deltaTime < 400) {
+          swipe = deltaX > 0 ? "SWIPE_L" : "SWIPE_R";
+          history = []; // Reset after detect
+        }
+      }
+
+      let newGesture = "NONE";
+      if (swipe !== "NONE") newGesture = swipe;
+      else if (pinchDist < 0.06) newGesture = "PINCH";
+      else if (isFist) newGesture = "FIST";
+      else if (isOpen) newGesture = "OPEN";
+
+      if (newGesture !== currentGesture && newGesture !== "NONE") {
+        currentGesture = newGesture;
+        updateUI(newGesture);
+        playSound(newGesture);
+
+        // Reset gesture after 1s for swipes
+        if (newGesture.startsWith("SWIPE")) {
+          setTimeout(() => { if (currentGesture.startsWith("SWIPE")) updateUI("NONE"); }, 1000);
+        }
+      } else if (newGesture === "NONE" && currentGesture !== "NONE" && !currentGesture.startsWith("SWIPE")) {
+        currentGesture = "NONE";
+        updateUI("NONE");
+      }
+    }
+
+    function updateUI(gesture) {
+      const data = GESTURES[gesture] || GESTURES.NONE;
+      document.documentElement.style.setProperty('--current-accent', data.color);
+
+      if (gesture !== "NONE") {
+        gestureIndicator.innerText = data.name;
+        gestureIndicator.classList.add("visible");
+      } else {
+        gestureIndicator.classList.remove("visible");
+      }
+
+      if (gesture === "PINCH") cursor.classList.add("pinch");
+      else cursor.classList.remove("pinch");
+    }
+
+    function updateCursor(landmarks) {
+      // Use middle of palm (landmark 9) for cursor
+      const targetX = (1 - landmarks[9].x) * window.innerWidth;
+      const targetY = landmarks[9].y * window.innerHeight;
+
+      lerpCursor.x += (targetX - lerpCursor.x) * 0.15;
+      lerpCursor.y += (targetY - lerpCursor.y) * 0.15;
+
+      cursor.style.left = `${lerpCursor.x}px`;
+      cursor.style.top = `${lerpCursor.y}px`;
+    }
+
+    document.body.addEventListener('click', initAudio, { once: true });
+    window.addEventListener('resize', () => {
+      canvas.width = window.innerWidth;
+      canvas.height = window.innerHeight;
+    });
+
+    initialize();
+  </script>
+
+</body>
+
+</html>
